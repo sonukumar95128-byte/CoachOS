@@ -1,0 +1,671 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Tenancy, Auth & Team
+// ─────────────────────────────────────────────────────────────────────────
+
+/// One row per coaching business (tenant). Every business record hangs off
+/// an Organization so the whole schema is multi-tenant by construction.
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  logoUrl   String?
+  timezone  String   @default("Asia/Kolkata")
+  plan      Plan     @default(TRIAL)
+  planEndsAt DateTime?
+  whiteLabel Boolean @default(false)
+  brandColor String? @default("#6366F1")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users         User[]
+  leads         Lead[]
+  tags          Tag[]
+  forms         Form[]
+  webinars      Webinar[]
+  calls         Call[]
+  batches       Batch[]
+  campaigns     Campaign[]
+  marketingSpends MarketingSpend[]
+  payments      Payment[]
+  expenses      Expense[]
+  automations   AutomationRule[]
+  notifications Notification[]
+  activityLogs  ActivityLog[]
+  dailyTargets  DailyTarget[]
+  courses       Course[]
+
+  @@index([slug])
+}
+
+enum Plan {
+  TRIAL
+  STARTER
+  GROWTH
+  SCALE
+  ENTERPRISE
+}
+
+enum Role {
+  SUPER_ADMIN
+  COACH
+  MARKETING_MANAGER
+  SALES_MANAGER
+  CALLER
+  COUNSELLOR
+  TRAINER
+  ACCOUNTANT
+}
+
+model User {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name           String
+  email          String       @unique
+  passwordHash   String?
+  image          String?
+  role           Role         @default(CALLER)
+  active         Boolean      @default(true)
+  phone          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts Account[]
+  sessions Session[]
+
+  assignedLeads    Lead[]           @relation("AssignedLeads")
+  callsMade        Call[]           @relation("CallerCalls")
+  leadNotes        LeadNote[]
+  leadActivities   LeadActivity[]
+  webinarsHosted   Webinar[]        @relation("WebinarCoach")
+  batchesTrained   Batch[]          @relation("BatchTrainer")
+  activityLogs     ActivityLog[]
+  notifications    Notification[]
+
+  @@index([organizationId])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Lead Management CRM
+// ─────────────────────────────────────────────────────────────────────────
+
+enum LeadStatus {
+  NEW
+  CONTACT_PENDING
+  CONTACTED
+  WEBINAR_REGISTERED
+  REMINDER_SENT
+  ATTENDED
+  NO_SHOW
+  SALES_CALL_SCHEDULED
+  L1_PURCHASED
+  L2_PURCHASED
+  HIGH_TICKET
+  LOST
+}
+
+model Lead {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name       String
+  mobile     String
+  whatsapp   String?
+  email      String?
+  city       String?
+  state      String?
+  country    String?  @default("India")
+  occupation String?
+  businessName String?
+  experience String?
+
+  source     String?  // Facebook, Google, Organic, Referral, YouTube...
+  campaign   String?
+  adSet      String?
+  ad         String?
+  utmSource  String?
+  utmMedium  String?
+  utmCampaign String?
+  utmContent String?
+  utmTerm    String?
+  fbclid     String?
+  gclid      String?
+
+  status     LeadStatus @default(NEW)
+  score      Int        @default(0)
+  isDuplicate Boolean   @default(false)
+
+  assignedToId String?
+  assignedTo   User?   @relation("AssignedLeads", fields: [assignedToId], references: [id])
+
+  registeredAt DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tags            LeadTag[]
+  notes           LeadNote[]
+  activities      LeadActivity[]
+  documents       LeadDocument[]
+  calls           Call[]
+  registrations   WebinarRegistration[]
+  formSubmission  FormSubmission?
+  payments        Payment[]
+  batchStudent    BatchStudent?
+  stageHistory    LeadStageHistory[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, mobile])
+  @@index([organizationId, createdAt])
+}
+
+model Tag {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  color          String       @default("#6366F1")
+  leads          LeadTag[]
+
+  @@unique([organizationId, name])
+}
+
+model LeadTag {
+  leadId String
+  tagId  String
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([leadId, tagId])
+}
+
+model LeadNote {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?    @relation(fields: [authorId], references: [id])
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+enum ActivityType {
+  STATUS_CHANGE
+  NOTE_ADDED
+  CALL_LOGGED
+  WEBINAR_REGISTERED
+  WEBINAR_ATTENDED
+  FORM_SUBMITTED
+  PAYMENT_RECEIVED
+  TAG_ADDED
+  ASSIGNED
+  DOCUMENT_ATTACHED
+  AUTOMATION_TRIGGERED
+}
+
+model LeadActivity {
+  id        String       @id @default(cuid())
+  leadId    String
+  lead      Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  type      ActivityType
+  message   String
+  actorId   String?
+  actor     User?        @relation(fields: [actorId], references: [id])
+  metadata  Json?
+  createdAt DateTime     @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+model LeadDocument {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  name      String
+  url       String
+  createdAt DateTime @default(now())
+}
+
+/// Snapshot of every funnel-stage transition a lead makes — powers the
+/// Sales Pipeline module's stage-to-stage conversion percentages.
+model LeadStageHistory {
+  id        String     @id @default(cuid())
+  leadId    String
+  lead      Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  status    LeadStatus
+  enteredAt DateTime   @default(now())
+
+  @@index([leadId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Form Builder
+// ─────────────────────────────────────────────────────────────────────────
+
+enum FieldType {
+  TEXT
+  PHONE
+  EMAIL
+  DROPDOWN
+  RADIO
+  CHECKBOX
+  FILE
+  HIDDEN
+}
+
+model Form {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name          String
+  slug          String
+  thankYouTitle String   @default("Thank you!")
+  thankYouBody  String   @default("We'll be in touch shortly.")
+  webhookUrl    String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  fields      FormField[]
+  submissions FormSubmission[]
+
+  @@unique([organizationId, slug])
+}
+
+model FormField {
+  id        String    @id @default(cuid())
+  formId    String
+  form      Form      @relation(fields: [formId], references: [id], onDelete: Cascade)
+  label     String
+  fieldKey  String
+  type      FieldType
+  required  Boolean   @default(false)
+  options   Json?
+  order     Int       @default(0)
+
+  @@index([formId])
+}
+
+model FormSubmission {
+  id        String   @id @default(cuid())
+  formId    String
+  form      Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+  leadId    String?  @unique
+  lead      Lead?    @relation(fields: [leadId], references: [id])
+  data      Json
+  createdAt DateTime @default(now())
+
+  @@index([formId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Webinar Management & Attendance
+// ─────────────────────────────────────────────────────────────────────────
+
+model Webinar {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name       String
+  coachId    String?
+  coach      User?    @relation("WebinarCoach", fields: [coachId], references: [id])
+  date       DateTime
+  durationMinutes Int  @default(90)
+  zoomLink   String?
+  meetLink   String?
+  capacity   Int?
+  language   String   @default("English")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  registrations WebinarRegistration[]
+
+  @@index([organizationId, date])
+}
+
+model WebinarRegistration {
+  id        String   @id @default(cuid())
+  webinarId String
+  webinar   Webinar  @relation(fields: [webinarId], references: [id], onDelete: Cascade)
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  joinTime   DateTime?
+  leaveTime  DateTime?
+  watchTimeMinutes Int? @default(0)
+  attended   Boolean   @default(false)
+  watchedReplay Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@unique([webinarId, leadId])
+  @@index([webinarId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Calling Dashboard
+// ─────────────────────────────────────────────────────────────────────────
+
+enum CallOutcome {
+  INTERESTED
+  WILL_ATTEND
+  BUSY
+  FOLLOW_UP
+  WRONG_NUMBER
+  NO_ANSWER
+  JOINED_WEBINAR
+  PURCHASED
+}
+
+model Call {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  leadId   String
+  lead     Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  callerId String
+  caller   User    @relation("CallerCalls", fields: [callerId], references: [id])
+
+  outcome        CallOutcome
+  durationSeconds Int?       @default(0)
+  recordingUrl   String?
+  notes          String?     @db.Text
+  followUpAt     DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, callerId])
+  @@index([leadId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Batch Management (L1 / L2 / Mastermind students)
+// ─────────────────────────────────────────────────────────────────────────
+
+model Course {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  tier           String   // L1, L2, High Ticket
+  price          Decimal  @db.Decimal(12, 2)
+  batches        Batch[]
+
+  @@index([organizationId])
+}
+
+model Batch {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name          String
+  courseId      String?
+  course        Course?  @relation(fields: [courseId], references: [id])
+  trainerId     String?
+  trainer       User?    @relation("BatchTrainer", fields: [trainerId], references: [id])
+  startDate     DateTime
+  endDate       DateTime?
+  whatsappGroup String?
+  zoomLink      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  students    BatchStudent[]
+  assignments Assignment[]
+
+  @@index([organizationId])
+}
+
+model BatchStudent {
+  id      String @id @default(cuid())
+  batchId String
+  batch   Batch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  leadId  String @unique
+  lead    Lead   @relation(fields: [leadId], references: [id])
+
+  progressPercent Int      @default(0)
+  attendancePercent Int    @default(0)
+  completed       Boolean  @default(false)
+  certificateUrl  String?
+  joinedAt        DateTime @default(now())
+
+  submissions AssignmentSubmission[]
+
+  @@index([batchId])
+}
+
+model Assignment {
+  id      String @id @default(cuid())
+  batchId String
+  batch   Batch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  title   String
+  dueDate DateTime?
+
+  submissions AssignmentSubmission[]
+
+  @@index([batchId])
+}
+
+model AssignmentSubmission {
+  id           String       @id @default(cuid())
+  assignmentId String
+  assignment   Assignment   @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      BatchStudent @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  submittedAt  DateTime     @default(now())
+  fileUrl      String?
+  grade        String?
+
+  @@unique([assignmentId, studentId])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Marketing & Revenue
+// ─────────────────────────────────────────────────────────────────────────
+
+model Campaign {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name     String
+  channel  String   // Meta, Google, YouTube, Organic, Referral
+  startDate DateTime?
+  endDate   DateTime?
+
+  spends MarketingSpend[]
+
+  @@index([organizationId])
+}
+
+model MarketingSpend {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaignId     String?
+  campaign       Campaign?    @relation(fields: [campaignId], references: [id])
+
+  date   DateTime
+  amount Decimal  @db.Decimal(12, 2)
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, date])
+}
+
+enum PaymentTier {
+  L1
+  L2
+  HIGH_TICKET
+}
+
+model Payment {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leadId         String
+  lead           Lead         @relation(fields: [leadId], references: [id])
+
+  tier      PaymentTier
+  amount    Decimal     @db.Decimal(12, 2)
+  refunded  Boolean     @default(false)
+  refundAmount Decimal? @db.Decimal(12, 2)
+  provider  String      @default("razorpay")
+  providerRef String?
+  paidAt    DateTime    @default(now())
+
+  @@index([organizationId, paidAt])
+}
+
+model Expense {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  category String // Team Salary, Tools, Rent, Other
+  amount   Decimal @db.Decimal(12, 2)
+  date     DateTime
+  note     String?
+
+  @@index([organizationId, date])
+}
+
+model DailyTarget {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  date           DateTime
+  leadsTarget    Int      @default(0)
+  salesTarget    Int      @default(0)
+  revenueTarget  Decimal  @db.Decimal(12, 2) @default(0)
+
+  @@unique([organizationId, date])
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Automation, Notifications & Audit
+// ─────────────────────────────────────────────────────────────────────────
+
+enum AutomationChannel {
+  WHATSAPP
+  EMAIL
+  SMS
+}
+
+enum AutomationTrigger {
+  REGISTRATION
+  REMINDER
+  WEBINAR_STARTING
+  MISSED_WEBINAR
+  PURCHASE
+  PAYMENT_SUCCESS
+  FOLLOW_UP
+  BATCH_START
+  CERTIFICATE
+}
+
+model AutomationRule {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  name     String
+  channel  AutomationChannel
+  trigger  AutomationTrigger
+  template String   @db.Text
+  isActive Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id])
+
+  title   String
+  body    String
+  read    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, userId])
+}
+
+model ActivityLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id])
+
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+}
